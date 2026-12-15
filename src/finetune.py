@@ -1,7 +1,8 @@
-"""Tinh chỉnh SPECTER2 thành mô hình hồi quy nhãn từ tiêu đề (+ hội nghị).
+"""Tinh chỉnh mô hình ngôn ngữ thành mô hình hồi quy nhãn từ hội nghị + tiêu đề.
 
-python src/finetune.py oof 0   -> outputs/ft_oof_seed0.npy (dự đoán OOF)
-python src/finetune.py test 0  -> outputs/ft_test_seed0.npy (học toàn bộ train)
+python src/finetune.py oof SEED MODEL   -> dự đoán OOF trên train (để kiểm định)
+python src/finetune.py test SEED MODEL  -> học toàn bộ train, dự đoán test
+MODEL: specter2 (mặc định), bge, mpnet
 """
 import sys
 import time
@@ -14,7 +15,6 @@ MODELS = {
     "specter2": ("allenai/specter2_base", "3447645e1def9117997203454fa4495937bfbd83"),
     "bge": ("BAAI/bge-base-en-v1.5", "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"),
     "mpnet": ("sentence-transformers/all-mpnet-base-v2", "e8c3b32edf5434bc2275fc9bab85f82640a19130"),
-    "bgelarge": ("BAAI/bge-large-en-v1.5", "d4aa6901d3a41ba39fb536a557fa166f842b0e09"),
 }
 KEY = sys.argv[3] if len(sys.argv) > 3 else "specter2"
 NAME, REV = MODELS[KEY]
@@ -28,7 +28,7 @@ class Reg(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.enc = AutoModel.from_pretrained(NAME, revision=REV, attn_implementation="eager")
-        # Chỉ học 1/3 số tầng trên cùng (4/12 hoặc 8/24): vừa RAM 8 GB và đỡ học vẹt trên 2.494 tiêu đề.
+        # Chỉ học 4/12 tầng trên cùng: vừa RAM 8 GB và đỡ học vẹt trên 2.494 tiêu đề.
         for part in (self.enc.embeddings, *self.enc.encoder.layer[:len(self.enc.encoder.layer) * 2 // 3]):
             part.requires_grad_(False)
         self.drop, self.out = torch.nn.Dropout(0.1), torch.nn.Linear(self.enc.config.hidden_size, 1)

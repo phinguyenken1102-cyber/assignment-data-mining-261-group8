@@ -1,62 +1,46 @@
-"""So sánh mô hình bằng dự đoán ngoài phần huấn luyện (OOF) và metric cuộc thi.
+"""Kiểm định nội bộ bằng dự đoán ngoài phần huấn luyện (OOF) và metric cuộc thi.
 
-Chấm trên 300 lần rút 298 bài train không thuộc ICLP (test không có ICLP).
-Các mô hình dùng chung phần chia và chung các lần rút.
+Chấm trên 300 lần rút 298 bài train không thuộc ICLP (test không có ICLP), giữ 65% bài.
+Các bản dùng chung phần chia và chung các lần rút.
 """
 import numpy as np
-import pandas as pd
-from common import OUT, competition_score, emb_models, folds, full_models, load, tfidf_models, to_priority
+from common import (OUT, combine_v3, combine_v5, competition_score, emb_models, finetuned, folds,
+                    kernel_ridge, load, tfidf_models, to_priority, z)
 
-KEEPS = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 1.0]
-SEEDS = [0, 1]
+KEEP = 0.65
 train, _ = load()
 y = train.Label.values
-z = lambda v: (v - v.mean()) / v.std()
+SPLITS = [f for seed in (0, 1) for f in folds(train, seed)]
 
 
-def oof(name, make, X):
-    path = OUT / f"oof_{name}.npy"
-    if path.exists():
-        return np.load(path)
+def oof(fit_predict):
     pred = np.zeros(len(y))
-    for seed in SEEDS:
-        for tr, te in folds(train, seed):
-            take = (lambda i: X.iloc[i]) if hasattr(X, "iloc") else (lambda i: X[i])
-            pred[te] += make().fit(take(tr), y[tr]).predict(take(te)) / len(SEEDS)
-    np.save(path, pred)
+    for a, b in SPLITS:
+        pred[b] += fit_predict(a, b) / 2
     return pred
 
 
-P = {n: oof(n, m, train) for n, m in (tfidf_models() | full_models()).items()}
-for kind in ("emb", "embfull"):
-    E = np.load(OUT / f"{kind}_train.npy")
-    P |= {f"{n}full" if kind == "embfull" else n: oof(f"{n}full" if kind == "embfull" else n, m, E) for n, m in emb_models().items()}
-P["finetuned"] = np.mean([np.load(OUT / f"ft_oof_seed{i}.npy") for i in SEEDS], axis=0)
-BLENDS = {
-    "blend_title": ["ridge_tfidf", "svr_tfidf", "et_tfidf", "ridge_emb", "svr_emb"],
-    "blend_full": ["ridge_fulltf", "svr_fulltf", "ridge_embfull", "svr_embfull"],
-}
-BLENDS["blend_all"] = BLENDS["blend_title"] + BLENDS["blend_full"]
-BLENDS["blend_title_ft"] = BLENDS["blend_title"] + ["finetuned"]
-BLENDS["blend_title_ft2"] = BLENDS["blend_title"] + ["finetuned"] * 3  # tinh chỉnh có trọng số 3
-P |= {b: sum(z(P[n]) for n in names) for b, names in BLENDS.items()}
+S = np.load(OUT / "emb_train.npy")
+tf = [oof(lambda a, b: m().fit(train.iloc[a], y[a]).predict(train.iloc[b])) for m in tfidf_models().values()]
+em = [oof(lambda a, b: m().fit(S[a], y[a]).predict(S[b])) for m in emb_models().values()]
+kr = []
+for name in ("embbge", "embqweni"):
+    X = np.load(OUT / f"{name}_train.npy")
+    kr.append(oof(lambda a, b: kernel_ridge(train.iloc[a], X[a], y[a], train.iloc[b], X[b])))
+ft = finetuned("oof")
 
+runs = {
+    "TF-IDF (Ridge + SVR + Extra Trees)": sum(map(z, tf)),
+    "+ embedding SPECTER2": sum(map(z, tf)) + sum(map(z, em)),
+    "v3": combine_v3(tf, em, ft),
+    "v5": combine_v5(tf, em, kr, ft),
+}
 pool = np.flatnonzero((train.venue != "iclp").values)
 rng = np.random.default_rng(1)
 draws = [rng.choice(pool, 298, replace=False) for _ in range(300)]
-rows = []
-for name, s in P.items():
-    for k in KEEPS:
-        r = np.array([competition_score(y[d], to_priority(s[d], k)) for d in draws])
-        rows.append((name, k, *r.mean(0), r[:, 0].std()))
-res = pd.DataFrame(rows, columns=["model", "keep", "score", "relevance", "coverage", "sd"])
-res.to_csv(OUT / "cv_results.csv", index=False)
-print(res.pivot(index="model", columns="keep", values="score").loc[list(P)].round(4).to_string())
-print(res.loc[res.groupby("model").score.idxmax()].sort_values("score").round(4).to_string(index=False))
-
-# So sánh cặp trên cùng các lần rút, giữ 65%
-score_of = lambda n: np.array([competition_score(y[d], to_priority(P[n][d], 0.65))[0] for d in draws])
-base = score_of("blend_title")
-for n in ("finetuned", "blend_title_ft", "blend_title_ft2"):
-    diff = score_of(n) - base
-    print(f"{n} - blend_title: {diff.mean():+.4f}, tốt hơn ở {100 * (diff > 0).mean():.0f}% số lần rút")
+res = {n: np.array([competition_score(y[d], to_priority(s[d], KEEP)) for d in draws]) for n, s in runs.items()}
+print(f"{'':36s} score   relevance coverage  sd")
+for n, r in res.items():
+    print(f"{n:36s} {r[:, 0].mean():.4f}  {r[:, 1].mean():.4f}    {r[:, 2].mean():.4f}   {r[:, 0].std():.4f}")
+diff = res["v5"][:, 0] - res["v3"][:, 0]
+print(f"v5 - v3: {diff.mean():+.4f}, tốt hơn ở {100 * (diff > 0).mean():.0f}% số lần rút")

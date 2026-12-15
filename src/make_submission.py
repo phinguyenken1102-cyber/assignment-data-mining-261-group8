@@ -1,28 +1,30 @@
-"""python src/make_submission.py --models ridge_tfidf svr_tfidf et_tfidf --keep 0.65 --out ten_file.csv"""
-import argparse
+"""Tạo file nộp: python src/make_submission.py v5   (hoặc v3)."""
+import sys
 import numpy as np
 import pandas as pd
-from common import OUT, emb_models, full_models, load, tfidf_models, to_priority
+from common import OUT, ROOT, combine_v3, combine_v5, emb_models, finetuned, kernel_ridge, load, tfidf_models, to_priority
 
-ap = argparse.ArgumentParser()
-ap.add_argument("--models", nargs="+", required=True)
-ap.add_argument("--keep", type=float, required=True)
-ap.add_argument("--out", required=True)
-args = ap.parse_args()
+KEEP = 0.65
+version = sys.argv[1] if len(sys.argv) > 1 else "v5"
 train, test = load()
 y = train.Label.values
-total = np.zeros(len(test))
-for name in args.models:
-    frame_models = tfidf_models() | full_models()
-    if name in frame_models:
-        pred = frame_models[name]().fit(train, y).predict(test)
-    elif name == "finetuned":
-        pred = np.mean([np.load(OUT / f"ft_test_seed{i}.npy") for i in (0, 1)], axis=0)
-    else:
-        kind = "embfull" if name.endswith("full") else "emb"
-        pred = emb_models()[name.removesuffix("full")]().fit(np.load(OUT / f"{kind}_train.npy"), y).predict(np.load(OUT / f"{kind}_test.npy"))
-    total += (pred - pred.mean()) / pred.std()
-sub = pd.DataFrame({"id": test.id, "priority": to_priority(total, args.keep).round(6)})
-assert len(sub) == 596 and sub.id.is_unique and np.isfinite(sub.priority).all() and (sub.priority >= 0).all()
-sub.to_csv(OUT / args.out, index=False)
-print(OUT / args.out, "| gợi ý", (sub.priority > 0).sum(), "| loại", (sub.priority == 0).sum())
+E = lambda name: (np.load(OUT / f"{name}_train.npy"), np.load(OUT / f"{name}_test.npy"))
+
+tf = [m().fit(train, y).predict(test) for m in tfidf_models().values()]
+S, S_te = E("emb")
+em = [m().fit(S, y).predict(S_te) for m in emb_models().values()]
+ft = finetuned("test")
+if version == "v3":
+    score, name = combine_v3(tf, em, ft), "submission_v3_finetuned.csv"
+else:
+    kr = []
+    for e in ("embbge", "embqweni"):
+        X, X_te = E(e)
+        kr.append(kernel_ridge(train, X, y, test, X_te))
+    score, name = combine_v5(tf, em, kr, ft), "submission_v5_ensemble.csv"
+
+sub = pd.DataFrame({"id": test.id, "priority": to_priority(score, KEEP).round(6)})
+template = pd.read_csv(ROOT / "Submission.csv")
+assert (sub.id == template.id).all() and np.isfinite(sub.priority).all() and (sub.priority >= 0).all()
+sub.to_csv(OUT / name, index=False)
+print(OUT / name, "| gợi ý", (sub.priority > 0).sum(), "| loại", (sub.priority == 0).sum())

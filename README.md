@@ -1,77 +1,55 @@
-# CO3029 Data Mining 261 – Group 8: gợi ý thứ tự đọc bài báo
+# CO3029 Data Mining 261 – Group 8
 
-Dự đoán mức ưu tiên bằng **hồi quy** trên tiêu đề, hội nghị và năm, rồi cho `priority = 0` với 35% bài có điểm thấp nhất.
+Gợi ý thứ tự đọc bài báo. Phương pháp chính là **hồi quy** mức ưu tiên từ tiêu đề, hội nghị và năm. Sau đó 35% bài có điểm thấp nhất nhận `priority = 0` (không gợi ý).
 
-## Dữ liệu
-- `train.csv`, `Test_fixed.csv`: từ trang cuộc thi. `Submission.csv`: file mẫu.
-- Mô hình có sẵn: [`allenai/specter2_base`](https://huggingface.co/allenai/specter2_base), revision `3447645e1def9117997203454fa4495937bfbd83`.
-- `data_external/`: tóm tắt/TLDR lấy từ OpenAlex và Semantic Scholar theo DOI/mã bài. **Chỉ dùng trong thí nghiệm so sánh, không dùng trong bài nộp** vì làm giảm điểm kiểm định chéo.
+## Nội dung
+| File | Vai trò |
+|---|---|
+| `train.csv`, `Test_fixed.csv`, `Submission.csv` | Dữ liệu và file mẫu của cuộc thi |
+| `src/common.py` | Đọc dữ liệu, metric cuộc thi, các mô hình, công thức kết hợp |
+| `src/embed.py` | Tạo embedding tiêu đề |
+| `src/finetune.py` | Tinh chỉnh mô hình ngôn ngữ (không bắt buộc chạy lại) |
+| `src/evaluate.py` | Kiểm định nội bộ |
+| `src/make_submission.py` | Tạo file nộp |
+| `outputs/ft*.npy` | Dự đoán đã lưu của các mô hình tinh chỉnh |
+| `outputs/submission_v3_finetuned.csv`, `outputs/submission_v5_ensemble.csv` | File nộp |
 
-## Cài đặt (Python 3.13)
+## Cách chạy (Python 3.13)
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-```
-
-## Chạy lại bài nộp v5 (mới nhất)
-Làm các bước của v4 bên dưới (trừ lệnh cuối), thêm `finetune.py oof 1` cho `bge` và `mpnet`, rồi:
-```bash
-.venv/bin/python src/embed_qwen.py
-.venv/bin/python src/ensemble_v5.py
-```
-v5 = v4 + z(hồi quy kernel trên `Qwen/Qwen3-Embedding-0.6B`, revision `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3`).
-
-Đã thử nhưng không dùng: BGE-large tinh chỉnh (bản kết hợp 0,6369 so với 0,6372 khi không có), cắt danh sách bằng mô hình P(nhãn > 1) riêng.
-
-## Chạy lại bài nộp v4
-Cần các file `ft*_oof_*.npy`, `ft*_test_*.npy` (đã lưu trong `outputs/`). Muốn huấn luyện lại thì chạy:
-```bash
-for s in 0 1; do .venv/bin/python src/finetune.py oof $s; for m in specter2 bge mpnet; do .venv/bin/python src/finetune.py test $s $m; done; done
-for m in bge mpnet; do .venv/bin/python src/finetune.py oof 0 $m; done
-```
-Sau đó:
-```bash
 .venv/bin/python src/embed.py
-.venv/bin/python src/embed_bge.py
 .venv/bin/python src/evaluate.py
-.venv/bin/python src/ensemble_v4.py
+.venv/bin/python src/make_submission.py v3
+.venv/bin/python src/make_submission.py v5
 ```
-Công thức: z(TF-IDF) + z(SPECTER2 + Ridge/SVR) + z(hồi quy kernel trên BGE) + 3·z(SPECTER2, BGE, MPNet tinh chỉnh).
+`embed.py` tự tải khoảng 2 GB mô hình từ Hugging Face ở lần chạy đầu. Các bước trên dùng dự đoán tinh chỉnh đã lưu trong `outputs/ft*.npy`.
 
-Mô hình có sẵn dùng thêm: `BAAI/bge-base-en-v1.5` (revision `a5beb1e3e68b9ab74eb54cfd186867f64f240e1a`), `sentence-transformers/all-mpnet-base-v2` (revision `e8c3b32edf5434bc2275fc9bab85f82640a19130`).
-
-Điểm Public của v3: 0,64 (một lần nộp, không dùng để chọn tham số).
-
-Đã thử nhưng không dùng: tín hiệu bài có ID liền kề (phần dư tương quan 0,13, điểm gần như không tăng) và tác giả.
-
-## Chạy lại bài nộp v3
+### Huấn luyện lại phần tinh chỉnh (không bắt buộc)
 ```bash
-.venv/bin/python src/embed.py
-.venv/bin/python src/finetune.py test 0
-.venv/bin/python src/finetune.py test 1
-.venv/bin/python src/make_submission.py --models ridge_tfidf svr_tfidf et_tfidf ridge_emb svr_emb finetuned finetuned finetuned --keep 0.65 --out submission_v3_finetuned.csv
+for m in specter2 bge mpnet; do for s in 0 1; do .venv/bin/python src/finetune.py oof $s $m; .venv/bin/python src/finetune.py test $s $m; done; done
 ```
-`finetuned` lặp 3 lần nghĩa là trọng số 3. Mỗi mô hình được chuẩn hóa z-score trước khi cộng.
+Lệnh này ghi đè `outputs/ft*.npy`. Kết quả có thể lệch nhỏ giữa các máy, nên file nộp có thể không trùng hoàn toàn.
 
-## Kiểm định nội bộ
-```bash
-.venv/bin/python src/finetune.py oof 0
-.venv/bin/python src/finetune.py oof 1
-.venv/bin/python src/evaluate.py
-```
-- 5 phần phân tầng theo nhãn, bài trùng tiêu đề nằm cùng phần, 2 lần chia (seed 0 và 1).
-- Chấm bằng metric cuộc thi trên 300 lần rút 298 bài train không thuộc ICLP, vì test không có ICLP.
+## Phương pháp
+- **v3** = Ridge, SVR, Extra Trees trên TF-IDF + Ridge, SVR trên embedding SPECTER2 + 3 × SPECTER2 tinh chỉnh.
+- **v5** = z(nhóm TF-IDF) + z(nhóm SPECTER2) + z(hồi quy kernel trên BGE) + z(hồi quy kernel trên Qwen3) + 3 × z(SPECTER2, BGE, MPNet tinh chỉnh).
+- Mỗi thành phần được chuẩn hóa z-score trước khi cộng. Seed: 42 cho Extra Trees; 0 và 1 cho tinh chỉnh và chia dữ liệu.
 
-| Mô hình (giữ 65%) | Score | 
-|---|---|
-| TF-IDF (Ridge + SVR + Extra Trees) – v1 | 0,6113 |
-| + embedding SPECTER2 (Ridge + SVR) – v2 | 0,6264 |
-| + SPECTER2 tinh chỉnh, trọng số 3 – v3 | 0,6317 |
-| + BGE, MPNet tinh chỉnh và hồi quy kernel – v4 (đủ 2 lượt OOF) | 0,6375 |
-| + hồi quy kernel trên Qwen3 – v5 | 0,6390 |
-| Tất cả mô hình v2 + tóm tắt | 0,6253 |
+## Kết quả kiểm định nội bộ
+5 phần phân tầng theo nhãn, bài trùng tiêu đề nằm cùng phần, 2 lần chia. Chấm bằng metric cuộc thi trên 300 lần rút 298 bài train không thuộc ICLP, vì test không có ICLP.
 
-Độ lệch chuẩn giữa các lần rút khoảng 0,02. Trọng số và mức cắt được chọn trên chính các dự đoán OOF này nên điểm có thể hơi lạc quan.
+| Bản | Score | Relevance | Coverage |
+|---|---|---|---|
+| TF-IDF | 0,6113 | 0,4956 | 0,7990 |
+| + embedding SPECTER2 | 0,6264 | 0,5091 | 0,8155 |
+| v3 | 0,6317 | 0,5131 | 0,8231 |
+| v5 | 0,6390 | 0,5191 | 0,8322 |
 
-## Phần cứng và giới hạn
-Đã chạy trên Apple M2, RAM 8 GB, GPU MPS. Tinh chỉnh mất khoảng 66 giây mỗi phần, tức khoảng 5,5 phút cho mỗi lệnh `oof`. Kết quả tinh chỉnh có thể lệch nhỏ giữa các máy; dự đoán đã dùng được lưu ở `outputs/ft_*.npy`, nên có thể bỏ qua bước `finetune.py` để tạo lại đúng file nộp.
+Độ lệch chuẩn giữa các lần rút khoảng 0,02. Trọng số và mức cắt được chọn trên chính các dự đoán này, nên điểm có thể hơi lạc quan.
+
+## Mô hình có sẵn (đã ghim phiên bản trong code)
+[allenai/specter2_base](https://huggingface.co/allenai/specter2_base), [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5), [sentence-transformers/all-mpnet-base-v2](https://huggingface.co/sentence-transformers/all-mpnet-base-v2), [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B).
+
+## Phần cứng
+Apple M2, RAM 8 GB, GPU MPS. Trên GPU/CPU khác, embedding có thể lệch rất nhỏ ở phần thập phân.
