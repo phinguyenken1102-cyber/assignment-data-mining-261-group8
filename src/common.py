@@ -103,8 +103,8 @@ def combine_v3(tf, em, ft):
     return sum(map(z, tf)) + sum(map(z, em)) + 3 * z(ft["specter2"])
 
 
-def combine_v5(tf, em, kr, ft):
-    """Bản v5: thêm hồi quy kernel trên BGE, Qwen3 và tinh chỉnh BGE, MPNet."""
+def combine_kernel(tf, em, kr, ft):
+    """Bản v4 (kr = [BGE]) và v5 (kr = [BGE, Qwen3]); ft gồm 3 mô hình tinh chỉnh."""
     return z(sum(map(z, tf))) + z(sum(map(z, em))) + sum(map(z, kr)) + 3 * z(sum(ft.values()))
 
 

@@ -4,7 +4,7 @@ Chấm trên 300 lần rút 298 bài train không thuộc ICLP (test không có 
 Các bản dùng chung phần chia và chung các lần rút.
 """
 import numpy as np
-from common import (OUT, combine_v3, combine_v5, competition_score, emb_models, finetuned, folds,
+from common import (OUT, combine_v3, combine_kernel, competition_score, emb_models, finetuned, folds,
                     kernel_ridge, load, tfidf_models, to_priority, z)
 
 KEEP = 0.65
@@ -33,7 +33,8 @@ runs = {
     "TF-IDF (Ridge + SVR + Extra Trees)": sum(map(z, tf)),
     "+ embedding SPECTER2": sum(map(z, tf)) + sum(map(z, em)),
     "v3": combine_v3(tf, em, ft),
-    "v5": combine_v5(tf, em, kr, ft),
+    "v4": combine_kernel(tf, em, kr[:1], ft),
+    "v5": combine_kernel(tf, em, kr, ft),
 }
 pool = np.flatnonzero((train.venue != "iclp").values)
 rng = np.random.default_rng(1)
@@ -42,5 +43,6 @@ res = {n: np.array([competition_score(y[d], to_priority(s[d], KEEP)) for d in dr
 print(f"{'':36s} score   relevance coverage  sd")
 for n, r in res.items():
     print(f"{n:36s} {r[:, 0].mean():.4f}  {r[:, 1].mean():.4f}    {r[:, 2].mean():.4f}   {r[:, 0].std():.4f}")
-diff = res["v5"][:, 0] - res["v3"][:, 0]
-print(f"v5 - v3: {diff.mean():+.4f}, tốt hơn ở {100 * (diff > 0).mean():.0f}% số lần rút")
+for new in ("v4", "v5"):
+    diff = res[new][:, 0] - res["v3"][:, 0]
+    print(f"{new} - v3: {diff.mean():+.4f}, tốt hơn ở {100 * (diff > 0).mean():.0f}% số lần rút")
